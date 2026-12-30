@@ -47,10 +47,14 @@ export async function api(request,env={}){
  try{
   const model=String(env.GEMINI_MODEL||"gemini-3.8-flash").replace(/^models\//,"");
   if(!/^[a-zA-Z0-9._-]+$/.test(model))return json({error:"Invalid server model configuration."},503);
-  const result=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":env.GEMINI_API_KEY},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:"Creative brief: "+JSON.stringify(brief)+"\n"+guidance}]}],generationConfig:{temperature:0.85,responseMimeType:"application/json",responseJsonSchema:schema,maxOutputTokens:8192}}),signal:AbortSignal.timeout(45000)});
-  if(!result.ok)return json({error:result.status===429?"Gemini quota reached. Please try later.":result.status===401||result.status===403?"Gemini credentials are invalid or unavailable. Contact the site owner.":"Gemini is unavailable. Your draft is safe; please try again."},result.status===429?429:502);
+  const result=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":env.GEMINI_API_KEY},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:"Creative brief: "+JSON.stringify(brief)+"\n"+guidance}]}],generationConfig:{temperature:0.85,responseMimeType:"application/json",responseJsonSchema:schema,maxOutputTokens:8192,...(model==="gemini-3.8-flash"?{thinkingConfig:{thinkingLevel:"LOW"}}:{})}}),signal:AbortSignal.timeout(120000)});
+  if(!result.ok){console.warn("Gemini request failed", {status:result.status,model});return json({error:result.status===429?"Gemini quota reached. Please try later.":result.status===401||result.status===403?"Gemini credentials are invalid or unavailable. Contact the site owner.":"Gemini is unavailable. Your draft is safe; please try again."},result.status===429?429:502);}
   const response=await result.json();
   const raw=response.candidates?.[0]?.content?.parts?.filter(x=>!x.thought).map(x=>x.text||"").join("");
   const data=validatePackage(JSON.parse(raw));return json({data,source:"ai"});
- }catch{return json({error:"We couldn't generate valid content. Your draft is safe. Please try again."},502)}
+ }catch(error){
+  const timedOut=error?.name==="TimeoutError"||error?.name==="AbortError";
+  console.warn("Gemini generation failed",{type:timedOut?"timeout":"response_error"});
+  return json({error:timedOut?"Gemini took too long to respond. Your draft is safe; please try again.":"We couldn't generate valid content. Your draft is safe. Please try again."},timedOut?504:502);
+ }
 }
